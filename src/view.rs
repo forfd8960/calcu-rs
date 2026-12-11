@@ -4,6 +4,9 @@ use gpui::*;
 pub struct CalculatorView {
     pub display: String,
     pub fresh: bool,
+    pub acc: Option<f64>,
+    pub pending_op: Option<Operator>,
+    pub error: bool,
 }
 
 impl CalculatorView {
@@ -11,12 +14,60 @@ impl CalculatorView {
         Self {
             display: "0".into(),
             fresh: true,
+            acc: None,
+            pending_op: None,
+            error: false,
         }
+    }
+
+    fn current_value(&self) -> f64 {
+        self.display.parse().unwrap_or(0.0)
+    }
+
+    fn apply(&mut self, op: Operator) {
+        let cur = self.current_value();
+        let result = match self.acc {
+            Some(left) => match op {
+                Operator::Add => Ok(left + cur),
+                Operator::Sub => Ok(left - cur),
+                Operator::Mul => Ok(left * cur),
+                Operator::Div => {
+                    if cur == 0.0 {
+                        self.error = true;
+                        eprintln!("cur is zero");
+                        Err(format!("divider is zero"))
+                    } else {
+                        Ok(left / cur)
+                    }
+                }
+            },
+            None => Ok(cur),
+        };
+
+        match result {
+            Ok(v) if v.is_finite() => {
+                self.display = format_number(v);
+                self.acc = Some(v);
+            }
+            _ => {
+                self.display = "Error".into();
+                self.acc = None;
+                self.pending_op = None;
+                self.error = true;
+            }
+        }
+        self.fresh = true;
     }
 
     fn dispatch(&mut self, action: CalculatorAction, cx: &mut Context<Self>) {
         match action {
-            CalculatorAction::Clear => self.display = "0".into(),
+            CalculatorAction::Clear => {
+                self.fresh = true;
+                self.acc = None;
+                self.pending_op = None;
+                self.error = false;
+                self.display = "0".into()
+            }
             CalculatorAction::Negate => {
                 if self.display.starts_with("-") {
                     self.display.remove(0);
@@ -27,9 +78,12 @@ impl CalculatorView {
             CalculatorAction::Percent => {
                 if let Ok(v) = self.display.parse::<f64>() {
                     self.display = format_number(v / 100.0);
+                    self.fresh = true;
                 }
             }
             CalculatorAction::Digit(c) => {
+                println!("display: {}", self.display);
+
                 if self.fresh {
                     self.display = String::new();
                     self.fresh = false;
@@ -56,8 +110,35 @@ impl CalculatorView {
                     self.display.push(c);
                 }
             }
-            CalculatorAction::Op(_) | CalculatorAction::Equals => {
-                todo!()
+            CalculatorAction::Op(op) => {
+                println!("received op: {:?}", op);
+                if !self.fresh {
+                    match self.pending_op {
+                        Some(op) => self.apply(op),
+                        None => {
+                            self.acc = Some(self.current_value());
+                            self.fresh = true;
+                        }
+                    }
+                } else if self.acc.is_none() {
+                    self.acc = Some(self.current_value());
+                }
+
+                if !self.error {
+                    self.pending_op = Some(op);
+                }
+                println!("acc: {:?}", self.acc);
+                println!("current: {}", self.current_value());
+                println!("pending: {:?}", self.pending_op);
+            }
+            CalculatorAction::Equals => {
+                println!("current: {}", self.current_value());
+                println!("pending: {:?}", self.pending_op);
+                if let Some(op) = self.pending_op {
+                    self.apply(op);
+                    self.pending_op = None;
+                    self.acc = None;
+                }
             }
         }
 
